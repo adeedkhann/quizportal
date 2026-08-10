@@ -2,6 +2,8 @@ import React, { useState } from "react";
 import styles from "../css/login.module.css";
 import axios from "axios";
 import { useNavigate } from "react-router";
+import { ToastContainer, toast } from 'react-toastify';
+import 'react-toastify/dist/ReactToastify.css';
 
 function Login() {
   const [email, setEmail] = useState("");
@@ -14,6 +16,22 @@ function Login() {
   // Handle Login (step 1)
   const handleLogin = async (e) => {
     e.preventDefault();
+    // Basic client-side validation
+    if (!fullname || !fullname.trim()) {
+      toast.error("Please enter your full name.", { position: "top-right", autoClose: 3000 });
+      return;
+    }
+    if (!email || !email.trim()) {
+      toast.error("Please enter your college email address.", { position: "top-right", autoClose: 3000 });
+      return;
+    }
+    // enforce institutional email domain
+    const domain = email.split('@')[1] || '';
+    if (domain.toLowerCase() !== 'akgec.ac.in') {
+      toast.error("Use your institutional email (must end with @akgec.ac.in).", { position: "top-right", autoClose: 3000 });
+      return;
+    }
+
     try {
       setloading(true);
       const response = await axios.post(
@@ -25,12 +43,27 @@ function Login() {
         { withCredentials: true }
       );
 
-      console.log("Login Response:", response.data);
+      // Assume success if 2xx
+      toast.success("OTP dispatched to your college email.", { position: "top-right", autoClose: 3000 });
       localStorage.setItem("userEmail", email);
       localStorage.setItem("userName", fullname);
       setStep(2); // move to OTP step
     } catch (error) {
       console.error("Login Error:", error);
+      // Network / server errors
+      if (!error.response) {
+        toast.error("Server connection failed. Please try again.", { position: "top-right", autoClose: 3000 });
+      } else {
+        const status = error.response.status;
+        const msg = error.response.data?.message || error.response.data?.error || '';
+        if (status === 400) {
+          toast.error(msg || "Invalid request. Please check your inputs.", { position: "top-right", autoClose: 3000 });
+        } else if (status === 422) {
+          toast.error(msg || "Invalid or non-institutional college email.", { position: "top-right", autoClose: 3000 });
+        } else {
+          toast.error(msg || "Server error. Please try again.", { position: "top-right", autoClose: 3000 });
+        }
+      }
     } finally {
       setloading(false);
     }
@@ -39,7 +72,13 @@ function Login() {
   // Handle OTP Verification (step 2)
   const handleOtp = async (e) => {
     e.preventDefault();
+    if (!otp || !otp.trim()) {
+      toast.error("Please enter the OTP sent to your email.", { position: "top-right", autoClose: 3000 });
+      return;
+    }
+
     try {
+      setloading(true);
       const response = await axios.post(
         "http://localhost:5000/api/login/verify",
         {
@@ -48,11 +87,27 @@ function Login() {
         { withCredentials: true }
       );
 
+      toast.success("OTP verified — starting the test.", { position: "top-right", autoClose: 3000 });
       console.log("OTP Verification Response:", response.data);
       // ✅ Now user is authenticated, redirect
       navigate("/quizlanding");
     } catch (error) {
       console.error("OTP Verification Error:", error);
+      if (!error.response) {
+        toast.error("Server connection failed. Please try again.", { position: "top-right", autoClose: 3000 });
+      } else {
+        const status = error.response.status;
+        const msg = error.response.data?.message || error.response.data?.error || '';
+        if (status === 401) {
+          toast.error(msg || "Incorrect or expired OTP. Please request a new one.", { position: "top-right", autoClose: 3000 });
+        } else if (status === 410) {
+          toast.error(msg || "OTP expired. Please request a new OTP.", { position: "top-right", autoClose: 3000 });
+        } else {
+          toast.error(msg || "OTP verification failed. Please try again.", { position: "top-right", autoClose: 3000 });
+        }
+      }
+    } finally {
+      setloading(false);
     }
   };
 
@@ -87,7 +142,7 @@ function Login() {
     type="email"
     value={email}
     className={styles.input1}
-    placeholder="E.g. rahul2412345@akgec.ac.in"
+    placeholder="E.g. rahul2512345@akgec.ac.in"
     onChange={(e) => setEmail(e.target.value)}
     required
   />
@@ -128,6 +183,8 @@ function Login() {
             </div>
           </form>
         )}
+        {/* Toast container for notifications */}
+        <ToastContainer position="top-right" autoClose={3000} hideProgressBar={false} newestOnTop={false} closeOnClick rtl={false} pauseOnFocusLoss draggable pauseOnHover theme="light" />
       </div>
     </div>
   );
