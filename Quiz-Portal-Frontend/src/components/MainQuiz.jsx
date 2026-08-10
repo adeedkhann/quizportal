@@ -1,5 +1,7 @@
 import axios from "axios";
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useState, useRef } from "react";
+import { ToastContainer, toast } from 'react-toastify';
+import 'react-toastify/dist/ReactToastify.css';
 import { useNavigate } from "react-router";
 
 
@@ -10,8 +12,8 @@ const TIMER_KEY = "quizEndTime_v1";
 const MainQuiz = ({handlesend}) => {
   const [questions, setQuestions] = useState([]);
   const [currentQuestion, setCurrentQuestion] = useState(0);
-  const [responses, setResponses] = useState([]); 
-  const [selectedAnswer, setSelectedAnswer] = useState(null);
+  const [responses, setResponses] = useState([]);
+  const submitRef = useRef(null);
   const navigate=useNavigate();
   const [answeredQuestions, setAnsweredQuestions] = useState(new Set());
   const [markedForReview, setMarkedForReview] = useState(new Set());
@@ -39,7 +41,6 @@ const MainQuiz = ({handlesend}) => {
 
   
   useEffect(() => {
-    console.log(selectedAnswer)
     const saved = localStorage.getItem(STORAGE_KEY);
     if (saved) {
       try {
@@ -47,7 +48,6 @@ const MainQuiz = ({handlesend}) => {
         setQuestions(p.questions || []);
         setCurrentQuestion(p.currentQuestion || 0);
         setResponses(p.responses || new Array((p.questions || []).length).fill(null));
-        setSelectedAnswer((p.responses && p.responses[p.currentQuestion]) ?? null);
         setAnsweredQuestions(new Set(p.answeredQuestions || []));
         setMarkedForReview(new Set(p.markedForReview || []));
         setVisitedQuestions(new Set(p.visitedQuestions || []));
@@ -114,9 +114,7 @@ const MainQuiz = ({handlesend}) => {
   submitted,
   categoryScores,
 ]);
-  // keep selectedAnswer in sync when currentQuestion/responses change
   useEffect(() => {
-    setSelectedAnswer(responses[currentQuestion] ?? null);
     // mark visited as soon as we land
     setVisitedQuestions((prev) => {
       const ns = new Set(prev);
@@ -155,23 +153,25 @@ const MainQuiz = ({handlesend}) => {
         const end = parseInt(raw, 10);
         const secs = Math.max(0, Math.round((end - Date.now()) / 1000));
         setSecondsLeft(secs);
-        if (secs <= 0 && !submitted) {
-          handleSubmit();
-        }
+            if (secs <= 0 && !submitted) {
+              if (submitRef.current && typeof submitRef.current === 'function') {
+                submitRef.current(true);
+              } else {
+                console.warn("Timer reached zero but submit handler is not available yet.");
+              }
+            }
       } catch (err) {
         console.warn("Timer tick error:", err);
       }
     };
 
     const id = setInterval(tick, 1000);
-    tick();
     return () => clearInterval(id);
   }, [submitted]);
 
   // ---------- user clicks an option ----------
   const handleSelectOption = (optionKey) => {
     // save selection locally for the current question
-    setSelectedAnswer(optionKey);
     setResponses((prev) => {
       const copy = [...prev];
       // ensure array long enough
@@ -221,7 +221,6 @@ const MainQuiz = ({handlesend}) => {
     }
 
     // move next
-    setSelectedAnswer(null);
     setCurrentQuestion((prev) => (questions.length ? (prev + 1) % questions.length : prev));
   };
 
@@ -243,7 +242,6 @@ const MainQuiz = ({handlesend}) => {
       copy[currentQuestion] = null;
       return copy;
     });
-    setSelectedAnswer(null);
 
     setVisitedQuestions((prev) => {
       const ns = new Set(prev);
@@ -266,7 +264,16 @@ const MainQuiz = ({handlesend}) => {
 
   // ---------- Submit (compute total + category-wise) ----------
  // ---------- Submit (compute total + category-wise) ----------
-const handleSubmit = async () => {
+const handleSubmit = async (autoSubmit = false) => {
+  // notify user if this is an automatic submission due to timer
+  if (autoSubmit) {
+    try {
+      toast.info("Time's up — submitting your quiz now.", { position: "top-right", autoClose: 3000 });
+    } catch (e) {
+      console.warn('Toast failed:', e);
+    }
+  }
+
   handlesend(answeredQuestions.size, markedForReview.size, visitedQuestions.size, notAnswered.size);
 
   let total = 0;
@@ -304,23 +311,28 @@ const handleSubmit = async () => {
     mathsScore: catMap["Maths"] || 0,
   };
 
-  try {
-    // ✅ Save result to backend
-    await axios.post("http://localhost:5000/api/results/results", payload);
-
-    // ✅ Clear quiz state from localStorage
-    localStorage.removeItem(STORAGE_KEY);
-    // ✅ Clear persisted timer
     try {
-      localStorage.removeItem(TIMER_KEY);
-    } catch (e) {}
+      // ✅ Save result to backend
+      await axios.post("http://localhost:5000/api/results/results", payload);
+      // show success toast
+      try { toast.success("Results saved — redirecting to summary.", { position: "top-right", autoClose: 3000 }); } catch(err){ console.warn('Toast failed', err); }
 
-    // ✅ Navigate
-    navigate("/preresult");
-  } catch (err) {
-    console.error("Error saving result:", err);
-  }
+      // ✅ Clear quiz state from localStorage
+      localStorage.removeItem(STORAGE_KEY);
+      // ✅ Clear persisted timer
+      try { localStorage.removeItem(TIMER_KEY); } catch(err){ console.warn(err); }
+
+      // small delay so toast can show briefly before navigation
+      setTimeout(() => navigate("/preresult"), 600);
+    } catch (err) {
+      console.error("Error saving result:", err);
+      try { toast.error("Failed to save results. Please try again.", { position: "top-right", autoClose: 4000 }); } catch(error){ console.warn('Toast failed', error); }
+    }
 };
+
+// keep a live reference to submit so timer effect can call it without deps
+submitRef.current = handleSubmit;
+ 
 
   // ---------- guard while fetching ----------
   if (questions.length === 0) {
@@ -396,7 +408,7 @@ const handleSubmit = async () => {
           <button className="mark-review-btn" onClick={handleMarkForReview}>
             Mark for Review & Next
           </button>
-          <button className="submit-btn1" onClick={handleSubmit}>
+          <button className="submit-btn1" onClick={() => handleSubmit(false)}>
             Submit Quiz
           </button>
         </div>
@@ -481,6 +493,8 @@ const handleSubmit = async () => {
           </div>
         </div>
       </div>
+      {/* Toast container for submission notifications */}
+      <ToastContainer position="top-right" autoClose={3000} hideProgressBar={false} newestOnTop={false} closeOnClick rtl={false} pauseOnFocusLoss draggable pauseOnHover theme="light" />
     </div>
   );
 };
